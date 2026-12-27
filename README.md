@@ -1,7 +1,13 @@
 # Random Team
 
-A small static web app that secretly pairs every person in a list with someone else. Use it for a
-Secret Santa, gift exchanges, "secret friend" games and similar.
+A small static web app that draws from a list of names, either:
+
+- **Secret pairs:** everyone is secretly paired with someone else. Use it for a Secret Santa, gift
+  exchanges, "secret friend" games and similar.
+- **Teams:** everyone is put in a random team of about the size you choose, with a fun team name. See
+  [Teams](#teams).
+
+The pairs are:
 
 - **One direction:** A → B doesn't mean B → A.
 - **Unique:** each person is drawn by exactly one other person.
@@ -11,7 +17,7 @@ Secret Santa, gift exchanges, "secret friend" games and similar.
 - **Secret:** one operator runs the app, but only the participant sees their pair.
 
 There is no server, no database and no tracking. The name list and the options are saved in the
-operator's browser (`localStorage`). The pairing itself is kept **only in memory** and is lost when the
+operator's browser (`localStorage`). The draw itself is kept **only in memory** and is lost when the
 page is closed or reloaded.
 
 ## How it works
@@ -71,12 +77,34 @@ The message only contains the recipient's name (for example "Hi Alice, here is y
 encoded link, never the name they drew. Messaging apps that build link previews never see the code,
 because it sits after the `#`.
 
-### Pairing styles (More options)
+### Pairing styles (secret pairs, More options)
 
 - **Fully random** (default): a uniformly random *derangement*. Every valid pairing is equally likely,
   mutual pairs included.
 - **Single loop**: everyone forms one chain, A → B → C → … → A. There are no mutual pairs and no small
   separate groups.
+
+### Teams
+
+Pick **Teams** at the top of the setup screen, then the **team size**. A preview shows the split, for
+example "→ 4 teams: 4 + 4 + 3 + 3". It takes at least 4 names.
+
+- **Everyone is in exactly one team**, drawn at random with `crypto.getRandomValues`.
+- **Size ± 1:** every team has the chosen size, one more or one fewer, and never fewer than 2 members.
+  Only sizes that make this possible, with at least 2 teams, are offered (up to 20). For example, 7
+  people can't be split in teams of 5. If the list changes and the chosen size no longer works, the
+  closest one is used.
+- **Team name:** a random adjective and noun from `js/words.js`, such as "The Cosmic Pandas" or "Les
+  Pandas cosmiques". It is fixed at draw time in the operator's language, so all teammates see the same
+  name.
+- **Who sees what:** each person sees their team's name and their teammates, on screen or with a QR
+  code / link, just like for pairs. The operator can also tap **Show all teams** to see or announce
+  everything.
+
+Team links look like `…/r.html?lang=en#t.<code>`. A single code holds the recipient, the team name and
+the teammates, which keeps the QR code small. All the links of a draw have the same length. The code
+uses the same obfuscation as pairs, and the format is frozen by test fixtures too. The team name is
+stored as text, so editing the word lists doesn't affect links already sent.
 
 ### Language (English / French)
 
@@ -112,7 +140,7 @@ reach.
 ## Development
 
 ```
-node --test      # unit tests for the pairing and the codec (Node 18+)
+node --test      # unit tests for the draws and the codecs (Node 18+)
 ```
 
 | File | Role |
@@ -120,7 +148,8 @@ node --test      # unit tests for the pairing and the codec (Node 18+)
 | `index.html`, `js/app.js` | Operator app: list, draw, hand-out |
 | `r.html`, `js/reveal.js` | Participant page for QR mode, decodes `#<code>` |
 | `js/i18n.js` | English and French UI text, language detection and switch |
-| `js/core.js` | Pairing and codec, no DOM; used by both pages and by the tests |
+| `js/words.js` | Word lists for the team names, with the rules for editing them |
+| `js/core.js` | Pairs, teams and codecs, no DOM; used by both pages and by the tests |
 | `css/style.css` | Styles, with light and dark themes |
 | `vendor/qrcode.js` | [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 (MIT), vendored |
 | `tests/*.test.js` | Tests |

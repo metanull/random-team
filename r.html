@@ -24,8 +24,12 @@
         <button id="reveal-btn" type="button" class="btn btn-primary btn-xl" data-i18n="phoneShow"></button>
       </div>
       <div id="state-shown" hidden>
-        <p class="muted" data-i18n="phoneIntro"></p>
+        <p class="muted" id="intro" data-i18n="phoneIntro"></p>
         <p class="big-name secret" id="name"></p>
+        <div id="mates-box" hidden>
+          <p class="muted" data-i18n="teammates"></p>
+          <ul class="mates" id="mates"></ul>
+        </div>
         <button id="hide-btn" type="button" class="btn btn-xl" data-i18n="phoneHide"></button>
         <p class="muted small" data-i18n="phoneKeep"></p>
       </div>

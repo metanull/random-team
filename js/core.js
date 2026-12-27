@@ -3,6 +3,7 @@
  *
  *  - draw():   random secret pairing (a derangement: everyone gives to exactly one other person,
  *              everyone receives from exactly one other person, nobody draws themself).
+ *  - drawTeams(): random teams of about the same size.
  *  - encode(): / decode(): reversible, fixed-length obfuscation of a name, used for the QR/link mode.
  *
  * Works as a classic browser script (exposes window.RandomTeam) and as a CommonJS module (tests).
@@ -94,6 +95,57 @@
   function draw(names, mode) {
     var n = names.length;
     return mode === 'loop' ? singleLoop(n) : derangement(n);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Teams
+  // ---------------------------------------------------------------------------
+
+  var MIN_TEAM_SIZE = 2;
+  var MAX_TEAM_SIZE = 20; // keeps the QR code of a team link readable
+
+  /**
+   * How to split n people in teams of about `size`: at least 2 teams, every team has size-1, size or size+1
+   * members (never fewer than 2), and team sizes differ by at most 1. Among the valid splits, takes the one
+   * with the largest share of teams at exactly `size`, then the one with the most teams.
+   * @returns {number[]|null} the size of each team, largest first; null if there is no valid split.
+   */
+  function teamSizes(n, size) {
+    var best = null;
+    var bestExact = -1;
+    for (var k = 2; k * MIN_TEAM_SIZE <= n; k++) {
+      var low = Math.floor(n / k);
+      var larger = n % k; // this many teams get one more member
+      var high = larger ? low + 1 : low;
+      if (low < size - 1 || high > size + 1) continue;
+      var exact = (low === size ? k - larger : high === size ? larger : 0) / k;
+      if (exact >= bestExact) {
+        bestExact = exact;
+        best = [];
+        for (var i = 0; i < k; i++) best.push(i < larger ? low + 1 : low);
+      }
+    }
+    return best;
+  }
+
+  /** Team sizes the operator can choose for n people. */
+  function teamSizeChoices(n) {
+    var out = [];
+    for (var s = MIN_TEAM_SIZE; s <= MAX_TEAM_SIZE; s++) if (teamSizes(n, s)) out.push(s);
+    return out;
+  }
+
+  /** Random teams: arrays of indices in 0..n-1 (sorted, so the order says nothing about the draw). */
+  function drawTeams(n, size) {
+    var sizes = teamSizes(n, size);
+    if (!sizes) throw new RangeError('No valid teams of ' + size + ' for ' + n + ' people.');
+    var order = shuffle(range(n));
+    var from = 0;
+    return sizes.map(function (len) {
+      var team = order.slice(from, from + len).sort(function (a, b) { return a - b; });
+      from += len;
+      return team;
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -248,12 +300,101 @@
     return { name: name, recipient: recipient };
   }
 
+  // ---------------------------------------------------------------------------
+  // Team link fragment:  #t.<one packed code>
+  // ---------------------------------------------------------------------------
+  // Same obfuscation as above, but all the texts share one block, which keeps the QR code small:
+  //
+  //   [ nonce: 4 ][ count: 1 ][ count x ( len: 1, text: len bytes ) | random padding ][ check: 1 ]
+  //
+  // Texts: recipient, team name, then the teammates. The team name is stored as text (not as positions in
+  // the word lists), so the lists can change. As for pairs: do NOT change this format, see the fixtures.
+
+  var TEAM_PREFIX = 't.';
+
+  function teamTexts(link) {
+    return [link.recipient, link.team].concat(link.mates).map(function (s) {
+      var b = encoder.encode(cleanName(s));
+      if (b.length === 0) throw new Error('Empty name.');
+      if (b.length > MAX_NAME_BYTES) throw new Error('Name too long.');
+      return b;
+    });
+  }
+
+  /** Bytes needed by the texts of a team link. Pad all the links of a draw to the largest value. */
+  function teamLinkBytes(link) {
+    return teamTexts(link).reduce(function (sum, b) { return sum + 1 + b.length; }, 1);
+  }
+
+  /**
+   * @param {{ recipient: string, team: string, mates: string[] }} link
+   * @param {number} [padTo] pad the texts to this many bytes, so the length of the link says nothing
+   */
+  function encodeTeamLink(link, padTo) {
+    var texts = teamTexts(link);
+    if (texts.length > 255) throw new Error('Too many names.');
+    var size = Math.max(teamLinkBytes(link), padTo || 0);
+    var block = new Uint8Array(size + 1);
+    cryptoObj.getRandomValues(block); // random padding, then overwrite the useful part
+    var pos = 0;
+    block[pos++] = texts.length;
+    texts.forEach(function (b) {
+      block[pos++] = b.length;
+      block.set(b, pos);
+      pos += b.length;
+    });
+    block[size] = checksum(block, size);
+
+    var out = new Uint8Array(NONCE_BYTES + block.length);
+    var nonce = cryptoObj.getRandomValues(new Uint8Array(NONCE_BYTES));
+    var ks = keystream(seedOf(nonce), block.length);
+    out.set(nonce, 0);
+    for (var i = 0; i < block.length; i++) out[NONCE_BYTES + i] = block[i] ^ ks[i];
+    return TEAM_PREFIX + toBase64Url(out);
+  }
+
+  function isTeamLink(fragment) {
+    return String(fragment || '').replace(/^#/, '').indexOf(TEAM_PREFIX) === 0;
+  }
+
+  /** @returns {{ recipient: string, team: string, mates: string[] }}  Throws on any invalid input. */
+  function decodeTeamLink(fragment) {
+    if (!isTeamLink(fragment)) throw new Error('Invalid code.');
+    var code = String(fragment).replace(/^#/, '').slice(TEAM_PREFIX.length).trim();
+    if (!/^[A-Za-z0-9_-]+$/.test(code) || code.length % 4 === 1) throw new Error('Invalid code.');
+    var raw = fromBase64Url(code);
+    var size = raw.length - NONCE_BYTES - 1;
+    if (size < 1) throw new Error('Invalid code.');
+    var ks = keystream(seedOf(raw), size + 1);
+    var block = raw.slice(NONCE_BYTES).map(function (b, i) { return b ^ ks[i]; });
+    if (block[size] !== checksum(block, size)) throw new Error('Invalid code.');
+
+    var count = block[0];
+    var pos = 1;
+    var texts = [];
+    if (count < 3) throw new Error('Invalid code.'); // recipient, team and at least one teammate
+    for (var i = 0; i < count; i++) {
+      var len = pos < size ? block[pos++] : 0;
+      if (len < 1 || len > MAX_NAME_BYTES || pos + len > size) throw new Error('Invalid code.');
+      try {
+        texts.push(decoderFatal.decode(block.subarray(pos, pos + len)));
+      } catch (e) {
+        throw new Error('Invalid code.');
+      }
+      pos += len;
+    }
+    return { recipient: texts[0], team: texts[1], mates: texts.slice(2) };
+  }
+
   return {
     randomInt: randomInt,
     shuffle: shuffle,
     derangement: derangement,
     singleLoop: singleLoop,
     draw: draw,
+    teamSizes: teamSizes,
+    teamSizeChoices: teamSizeChoices,
+    drawTeams: drawTeams,
     cleanName: cleanName,
     nameKey: nameKey,
     nameBytes: nameBytes,
@@ -262,6 +403,10 @@
     encode: encode,
     decode: decode,
     encodeLink: encodeLink,
-    decodeLink: decodeLink
+    decodeLink: decodeLink,
+    teamLinkBytes: teamLinkBytes,
+    encodeTeamLink: encodeTeamLink,
+    isTeamLink: isTeamLink,
+    decodeTeamLink: decodeTeamLink
   };
 });
