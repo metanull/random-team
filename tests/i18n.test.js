@@ -22,7 +22,7 @@ test('i18n: every key used in HTML and JS exists', () => {
   for (const f of ['js/app.js', 'js/reveal.js']) {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     for (const m of src.matchAll(/\bt\('([A-Za-z]+)'/g)) used.add(m[1]);
-    for (const m of src.matchAll(/'((?:err|status|reveal|phone)[A-Z][A-Za-z]+)'/g)) used.add(m[1]);
+    for (const m of src.matchAll(/'((?:err|status|reveal|phone|show)[A-Z][A-Za-z]+)'/g)) used.add(m[1]);
   }
   for (const key of used) {
     for (const lang of I18n.LANGS) assert.ok(key in I18n.messages[lang], lang + ': missing ' + key);

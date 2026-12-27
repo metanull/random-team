@@ -196,3 +196,22 @@ header.top { display: flex; align-items: flex-start; justify-content: space-betw
 /* Participant page greeting */
 .hello { font-size: 1.6rem; font-weight: 800; margin: 0 0 4px; overflow-wrap: anywhere; }
 #hello { margin-bottom: 16px; }
+
+/* Teams */
+.kind-toggle { margin-bottom: 16px; }
+.team-size-row { align-items: center; }
+.team-size-row p { margin: 0; font-weight: 600; }
+select {
+  font: inherit; font-weight: 600; padding: 10px 14px; min-width: 84px;
+  border-radius: var(--radius); border: 1px solid var(--border);
+  background: var(--surface); color: var(--text);
+}
+select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.team-name { font-size: clamp(1.7rem, 7.5vw, 2.8rem); line-height: 1.2; }
+.mates { list-style: none; margin: 4px 0 0; padding: 0; font-size: 1.3rem; font-weight: 600; }
+.mates li { padding: 3px 0; overflow-wrap: anywhere; }
+.team-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.team-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+.team-card h2 { color: var(--primary); }
+.team-card ul { margin: 8px 0 0; padding-left: 1.2em; }
+.team-card li { overflow-wrap: anywhere; }

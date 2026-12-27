@@ -14,8 +14,11 @@
 
   var saved = load();
   var names = saved.names;           // string[]
-  var options = saved.options;       // { reveal: 'screen'|'qr', mode: 'any'|'loop' }
-  var draw = null;                   // { names: string[], targets: number[], seen: boolean[] } | null
+  var options = saved.options;       // { kind: 'pairs'|'teams', teamSize, reveal: 'screen'|'qr', mode: 'any'|'loop' }
+  // null, or { names: string[], seen: boolean[], reveal } plus
+  //   for pairs: targets: number[]
+  //   for teams: teams: [{ name, members: number[] }], teamOf: number[], padTo (see core.js)
+  var draw = null;
   var current = -1;                  // index of the participant holding the device
 
   function load() {
@@ -26,6 +29,8 @@
     return {
       names: list,
       options: {
+        kind: opts.kind === 'teams' ? 'teams' : 'pairs',
+        teamSize: opts.teamSize >= 2 ? Math.floor(opts.teamSize) : 4,
         reveal: opts.reveal === 'qr' ? 'qr' : 'screen',
         mode: opts.mode === 'loop' ? 'loop' : 'any'
       }
@@ -101,7 +106,40 @@
     renderSetup();
   }
 
+  /** The size used for the draw: the wanted one, or the closest that works for this number of people. */
+  function effectiveSize(choices) {
+    return choices.reduce(function (best, s) {
+      return best == null || Math.abs(s - options.teamSize) < Math.abs(best - options.teamSize) ? s : best;
+    }, null);
+  }
+
+  function formatSizes(sizes) {
+    if (sizes.length <= 6) return sizes.join(' + ');
+    var larger = sizes.filter(function (s) { return s === sizes[0]; }).length;
+    var parts = [larger + ' × ' + sizes[0]];
+    if (larger < sizes.length) parts.push((sizes.length - larger) + ' × ' + sizes[sizes.length - 1]);
+    return parts.join(' + ');
+  }
+
+  function renderTeamSize() {
+    var choices = RT.teamSizeChoices(names.length);
+    var size = effectiveSize(choices);
+    var select = $('team-size');
+    select.textContent = '';
+    choices.forEach(function (s) {
+      var o = el('option', '', String(s));
+      o.value = String(s);
+      o.selected = s === size;
+      select.appendChild(o);
+    });
+    select.disabled = !choices.length;
+    var sizes = size && RT.teamSizes(names.length, size);
+    $('team-preview').textContent = sizes ? t('teamPreview', { n: sizes.length, sizes: formatSizes(sizes) }) : '';
+  }
+
   function renderSetup() {
+    var teams = options.kind === 'teams';
+    var min = teams ? 4 : 2;
     var list = $('name-list');
     list.textContent = '';
     names.forEach(function (name, i) {
@@ -118,11 +156,15 @@
     $('name-count').textContent = t('count', { n: names.length });
     $('empty-hint').hidden = names.length > 0;
     $('clear-btn').hidden = names.length === 0;
-    $('start-btn').disabled = names.length < 2;
+    $('start-btn').disabled = names.length < min;
     $('start-hint').textContent =
-      names.length < 2 ? t('hintMin') :
+      names.length < min ? t('hintMin', { n: min }) :
       names.length < 3 ? t('hintTwo') : '';
+    $('team-options').hidden = !teams;
+    $('pair-options').hidden = teams;
+    renderTeamSize();
 
+    document.querySelector('input[name=kind][value=' + options.kind + ']').checked = true;
     document.querySelector('input[name=reveal][value=' + options.reveal + ']').checked = true;
     document.querySelector('input[name=mode][value=' + options.mode + ']').checked = true;
     $('reveal-help').textContent = t(options.reveal === 'qr' ? 'revealHelpQr' : 'revealHelpScreen');
@@ -155,7 +197,7 @@
     }
   });
 
-  document.querySelectorAll('input[name=reveal], input[name=mode]').forEach(function (radio) {
+  document.querySelectorAll('input[name=kind], input[name=reveal], input[name=mode]').forEach(function (radio) {
     radio.addEventListener('change', function () {
       options[radio.name] = radio.value;
       save();
@@ -163,18 +205,47 @@
     });
   });
 
+  $('team-size').addEventListener('change', function () {
+    options.teamSize = Number(this.value);
+    save();
+    renderSetup();
+  });
+
   $('start-btn').addEventListener('click', function () {
-    if (names.length < 2) return;
     var snapshot = names.slice();
-    draw = {
+    var d = {
       names: snapshot,
-      targets: RT.draw(snapshot, options.mode),
       seen: snapshot.map(function () { return false; }),
       reveal: options.reveal
     };
+    if (options.kind === 'teams') {
+      var size = effectiveSize(RT.teamSizeChoices(snapshot.length));
+      if (!size) return;
+      var groups = RT.drawTeams(snapshot.length, size);
+      // The team names are fixed now, in the operator's language: teammates must all see the same name.
+      var titles = window.TeamWords.teamNames(groups.length, window.I18n.getLang(), RT.shuffle);
+      d.teams = groups.map(function (members, k) { return { name: titles[k], members: members }; });
+      d.teamOf = [];
+      d.teams.forEach(function (team, k) { team.members.forEach(function (i) { d.teamOf[i] = k; }); });
+      d.padTo = Math.max.apply(null, snapshot.map(function (_, i) { return RT.teamLinkBytes(teamLink(d, i)); }));
+    } else {
+      if (snapshot.length < 2) return;
+      d.targets = RT.draw(snapshot, options.mode);
+    }
+    draw = d;
     renderHandout();
     show('screen-handout');
   });
+
+  /** What participant i of a team draw gets to know. */
+  function teamLink(d, i) {
+    var team = d.teams[d.teamOf[i]];
+    return {
+      recipient: d.names[i],
+      team: team.name,
+      mates: team.members.filter(function (m) { return m !== i; }).map(function (m) { return d.names[m]; })
+    };
+  }
 
   // ---------------------------------------------------------------------------
   // 2. Hand-out
@@ -209,6 +280,7 @@
     $('handout-help').textContent = t(qrMode ? 'handoutHelpQr' : 'handoutHelp');
     $('progress').textContent = t('progress', { done: done, total: draw.names.length });
     $('all-done').hidden = done !== draw.names.length;
+    $('all-teams-btn').hidden = !draw.teams;
     $('end-btn').textContent = t(done === draw.names.length ? 'finish' : 'cancelDraw');
   }
 
@@ -216,8 +288,33 @@
     if (draw.seen[i] && !confirm(t('confirmReshow', { name: draw.names[i] }))) return;
     current = i;
     $('handover-name').textContent = draw.names[i];
-    $('show-btn').textContent = t('showBtn', { name: draw.names[i] });
+    $('show-btn').textContent = t(draw.teams ? 'showBtnTeam' : 'showBtn', { name: draw.names[i] });
     show('screen-handover');
+  }
+
+  // All teams on one screen, for the operator or to announce them aloud.
+  $('all-teams-btn').addEventListener('click', function () {
+    if (!draw || !draw.teams || !confirm(t('confirmAllTeams'))) return;
+    var box = $('team-list');
+    box.textContent = '';
+    draw.teams.forEach(function (team) {
+      var card = el('section', 'team-card');
+      card.appendChild(el('h2', '', team.name));
+      card.appendChild(nameList(team.members.map(function (i) { return draw.names[i]; }), el('ul')));
+      box.appendChild(card);
+    });
+    show('screen-teams');
+  });
+
+  $('teams-back').addEventListener('click', function () {
+    $('team-list').textContent = '';
+    show('screen-handout');
+  });
+
+  function nameList(list, ul) {
+    ul.textContent = '';
+    list.forEach(function (name) { ul.appendChild(el('li', '', name)); });
+    return ul;
   }
 
   $('end-btn').addEventListener('click', function () {
@@ -245,11 +342,11 @@
 
   $('show-btn').addEventListener('click', function () {
     if (!draw || current < 0) return;
-    var target = draw.names[draw.targets[current]];
-    $('reveal-intro').textContent = t('revealIntro', { name: draw.names[current] });
+    $('reveal-intro').textContent = t(draw.teams ? 'revealIntroTeam' : 'revealIntro', { name: draw.names[current] });
 
     var qrMode = draw.reveal === 'qr';
-    $('reveal-screen').hidden = qrMode;
+    $('reveal-screen').hidden = qrMode || !!draw.teams;
+    $('reveal-team').hidden = qrMode || !draw.teams;
     $('reveal-qr').hidden = !qrMode;
     if (qrMode) {
       // The language is not secret: it goes in the query string. The code goes in the fragment (#),
@@ -259,8 +356,12 @@
       renderQr(url);
       $('qr-link').textContent = url;
       $('share-status').textContent = '';
+    } else if (draw.teams) {
+      var mine = teamLink(draw, current);
+      $('reveal-team-name').textContent = mine.team;
+      nameList(mine.mates, $('reveal-mates'));
     } else {
-      $('reveal-name').textContent = target;
+      $('reveal-name').textContent = draw.names[draw.targets[current]];
     }
     show('screen-reveal');
   });
@@ -294,14 +395,16 @@
   var dialogCtx = null;   // { url, onSent } while the fallback dialog is open
   var leavingForApp = 0;  // timestamp: an sms:/mailto: link was just opened (see beforeunload)
 
-  /** Participant link for participant i: their drawn name, plus their own name for the greeting.
+  /** Participant link for participant i: their drawn name or their team, plus their own name for the greeting.
    *  The language is not secret: it goes in the query string. The codes go in the fragment (#),
    *  which browsers never send to any server. */
   function linkFor(i) {
     var page = new URL('r.html', location.href);
     page.search = '?lang=' + window.I18n.getLang();
     page.hash = '';
-    return page.href + '#' + RT.encodeLink(draw.names[draw.targets[i]], draw.names[i]);
+    return page.href + '#' + (draw.teams
+      ? RT.encodeTeamLink(teamLink(draw, i), draw.padTo)
+      : RT.encodeLink(draw.names[draw.targets[i]], draw.names[i]));
   }
 
   /** Send `url` to participant `i` with an app of this device. `onSent` runs once it was handed over. */
@@ -397,6 +500,8 @@
     closeShareDialog();
     $('share-status').textContent = '';
     $('reveal-name').textContent = '';
+    $('reveal-team-name').textContent = '';
+    $('reveal-mates').textContent = '';
     $('reveal-intro').textContent = '';
     $('qr').textContent = '';
     $('qr-link').textContent = '';
